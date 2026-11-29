@@ -29,5 +29,16 @@ globalThis.fetch = async (url) => {
     if (state.twitchFailure) return new Response('Twitch unavailable', { status: 503 });
     return Response.json({ data: state.streams || [] });
   }
+  if (String(url).startsWith('https://api.twitch.tv/helix/users?')) {
+    const login = new URL(url).searchParams.get('login');
+    return Response.json({
+      data: [{
+        id: 'twitch-user',
+        login,
+        display_name: login === 'streamer' ? 'Streamer' : login,
+        profile_image_url: 'https://static-cdn.jtvnw.net/jtv_user_pictures/test-profile.png'
+      }]
+    });
+  }
   throw new Error(`Unexpected test request: ${url}`);
 };

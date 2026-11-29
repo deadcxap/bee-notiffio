@@ -2,7 +2,7 @@ services:
   notiffio:
     container_name: notiffio
     hostname: notiffio
-    image: ghcr.io/deadcxap/bee-notiffio:1.2.2
+    image: ghcr.io/deadcxap/bee-notiffio:1.2.3
     restart: unless-stopped
     env_file:
       - .env

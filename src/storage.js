@@ -56,6 +56,7 @@ export class JsonStorage {
     twitchLogin,
     twitchDisplayName,
     twitchUserId,
+    twitchProfileImageUrl,
     category,
     excludeCategory
   }) {
@@ -69,6 +70,7 @@ export class JsonStorage {
     if (existing) {
       existing.twitchDisplayName = twitchDisplayName;
       existing.twitchUserId = twitchUserId;
+      existing.twitchProfileImageUrl = normalizeUrl(twitchProfileImageUrl);
       existing.category = category;
       existing.excludeCategory = excludeCategory;
       existing.template ??= null;
@@ -83,6 +85,7 @@ export class JsonStorage {
       twitchLogin,
       twitchDisplayName,
       twitchUserId,
+      twitchProfileImageUrl: normalizeUrl(twitchProfileImageUrl),
       category,
       excludeCategory,
       template: null,
@@ -165,6 +168,9 @@ function normalize(raw) {
     if (!Array.isArray(guild.subscriptions)) guild.subscriptions = [];
     for (const subscription of guild.subscriptions) {
       subscription.twitchLogin = String(subscription.twitchLogin || '').toLowerCase();
+      if ('twitchProfileImageUrl' in subscription) {
+        subscription.twitchProfileImageUrl = normalizeUrl(subscription.twitchProfileImageUrl);
+      }
       subscription.category = normalizeCategories(subscription.category);
       subscription.excludeCategory = normalizeCategories(subscription.excludeCategory);
       subscription.template = normalizeTemplate(subscription.template);
@@ -200,6 +206,12 @@ function normalizeTemplate(template) {
   if (!template) return null;
   const normalized = String(template).trim();
   return normalized || null;
+}
+
+function normalizeUrl(value) {
+  if (!value) return null;
+  const normalized = String(value).trim();
+  return /^https?:\/\//i.test(normalized) ? normalized : null;
 }
 
 function normalizeLanguage(language) {
