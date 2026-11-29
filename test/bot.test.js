@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
 
@@ -52,7 +52,12 @@ async function launch(t, data, control = {}, options = {}) {
     HEALTHCHECK_MAX_POLL_LAG_SECONDS: '', TEST_CONTROL_FILE: controlFile, TEST_MESSAGES_FILE: messagesFile,
     ...options
   };
-  const child = fork(bot, [], { cwd: dir, env, execArgv: ['--import', mock], silent: true });
+  const child = fork(bot, [], {
+    cwd: dir,
+    env,
+    execArgv: ['--import', pathToFileURL(mock).href],
+    silent: true
+  });
   let logs = '';
   child.stdout.on('data', (chunk) => { logs += chunk; });
   child.stderr.on('data', (chunk) => { logs += chunk; });
@@ -111,6 +116,38 @@ test('upgrade preserves settings, stats and notification deduplication', async (
   assert.match(await app.messages(), /Personal A stream/);
   await app.waitFor((data) => data.runtime.lastPollSucceededAt > next.runtime.lastPollSucceededAt);
   assert.equal((await app.messages()).split('\n').length, 1);
+});
+
+test('suppresses a same-category restart within 30 minutes even when offline was missed', async (t) => {
+  const original = legacyData();
+  original.guilds.guild.subscriptions[0].lastStreamId = 'previous-stream';
+  original.guilds.guild.subscriptions[0].lastNotifiedAt = new Date().toISOString();
+  original.guilds.guild.subscriptions[0].lastNotifiedCategory = 'beat saber';
+  original.guilds.guild.subscriptions[0].live = true;
+
+  const app = await launch(t, original, { streams: [{ ...stream, id: 'restarted-stream' }] });
+  await app.waitFor((data) => data.runtime?.lastPollSucceededAt);
+  await app.waitFor((data) => data.guilds.guild.subscriptions[0].lastStreamId === 'restarted-stream');
+
+  assert.equal(await app.messages(), '');
+});
+
+test('embed notifications use the Twitch profile image and omit viewer count', async (t) => {
+  const original = legacyData();
+  const subscription = original.guilds.guild.subscriptions[0];
+  subscription.notificationMode = 'embed';
+  subscription.lastStreamId = 'older-stream';
+  subscription.lastNotifiedAt = '2020-01-01T00:00:00Z';
+  subscription.live = false;
+
+  const app = await launch(t, original, { streams: [stream] });
+  await app.waitFor((data) => data.guilds.guild.stats.totalNotifications === 8);
+
+  const message = JSON.parse(await app.messages());
+  const embed = message.embeds[0];
+  assert.equal(embed.image, undefined);
+  assert.equal(embed.thumbnail.url, 'https://static-cdn.jtvnw.net/jtv_user_pictures/test-profile.png');
+  assert.deepEqual(embed.fields.map((field) => field.name), ['Category']);
 });
 
 for (const service of ['twitchFailure', 'discordFailure']) {

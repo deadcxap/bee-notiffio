@@ -13,7 +13,7 @@ import { defaultLanguage, defaultTemplate, defaultTemplates } from './commands.j
 import { JsonStorage } from './storage.js';
 import { TwitchApi } from './twitch.js';
 
-const RESTART_SUPPRESS_MS = 10 * 60 * 1000;
+const RESTART_SUPPRESS_MS = 30 * 60 * 1000;
 
 const messages = {
   ru: {
@@ -40,7 +40,6 @@ const messages = {
     categoryChangesCurrent: (enabled) => `Уведомления при смене категории: ${enabled ? 'включены' : 'выключены'}.`,
     categoryChangesUpdated: (enabled) => `Уведомления при смене категории ${enabled ? 'включены' : 'выключены'}.`,
     embedCategory: 'Категория',
-    embedViewers: 'Зрители',
     embedWatch: 'Смотреть на Twitch',
     languageCurrent: (language) => `Текущий язык: ${language}.`,
     languageUpdated: (language) => `Язык сервера обновлен: ${language}.`,
@@ -133,7 +132,6 @@ const messages = {
     categoryChangesCurrent: (enabled) => `Category change notifications: ${enabled ? 'enabled' : 'disabled'}.`,
     categoryChangesUpdated: (enabled) => `Category change notifications ${enabled ? 'enabled' : 'disabled'}.`,
     embedCategory: 'Category',
-    embedViewers: 'Viewers',
     embedWatch: 'Watch on Twitch',
     languageCurrent: (language) => `Current language: ${language}.`,
     languageUpdated: (language) => `Server language updated: ${language}.`,
@@ -304,6 +302,7 @@ async function handleSubscribe(interaction) {
     twitchLogin: user.login.toLowerCase(),
     twitchDisplayName: user.display_name,
     twitchUserId: user.id,
+    twitchProfileImageUrl: user.profile_image_url,
     category,
     excludeCategory
   });
@@ -566,6 +565,7 @@ async function handleTest(interaction) {
     channel,
     subscription: {
       twitchDisplayName: user.display_name,
+      twitchProfileImageUrl: user.profile_image_url,
       template,
       language: guild.language,
       notificationMode
@@ -677,6 +677,12 @@ async function pollTwitch() {
         continue;
       }
 
+      if (!stored.twitchProfileImageUrl) {
+        const user = await twitch.getUserByLogin(subscription.twitchLogin).catch(() => null);
+        stored.twitchProfileImageUrl = user?.profile_image_url || null;
+        subscription.twitchProfileImageUrl = stored.twitchProfileImageUrl;
+      }
+
       await sendNotification({ channel, subscription, stream, allowEveryone: true });
 
       stored.live = true;
@@ -715,7 +721,7 @@ async function sendNotification({ channel, subscription, stream, allowEveryone }
     return;
   }
 
-  const embed = buildStreamEmbed(stream, subscription.language);
+  const embed = buildStreamEmbed(stream, subscription.language, subscription.twitchProfileImageUrl);
   const components = [buildWatchButton(stream, subscription.language)];
   if (mode === 'embed') {
     await channel.send({
@@ -735,12 +741,9 @@ function getAllowedMentions(enabled) {
   return { parse: enabled ? ['everyone', 'roles'] : [] };
 }
 
-function buildStreamEmbed(stream, language = defaultLanguage) {
+function buildStreamEmbed(stream, language = defaultLanguage, profileImageUrl = null) {
   const lang = normalizeLanguage(language);
   const url = `https://www.twitch.tv/${stream.user_login}`;
-  const thumbnailUrl = stream.thumbnail_url
-    ? stream.thumbnail_url.replace('{width}', '1280').replace('{height}', '720')
-    : null;
 
   const embed = new EmbedBuilder()
     .setColor(0x9146ff)
@@ -748,13 +751,12 @@ function buildStreamEmbed(stream, language = defaultLanguage) {
     .setURL(url)
     .setDescription(`**[${stream.title || t(lang, 'noTitle')}](${url})**`)
     .addFields(
-      { name: t(lang, 'embedCategory'), value: stream.game_name || t(lang, 'noCategory'), inline: true },
-      { name: t(lang, 'embedViewers'), value: String(stream.viewer_count ?? 0), inline: true }
+      { name: t(lang, 'embedCategory'), value: stream.game_name || t(lang, 'noCategory'), inline: true }
     )
     .setTimestamp(new Date());
 
-  if (thumbnailUrl) {
-    embed.setImage(`${thumbnailUrl}?t=${Date.now()}`);
+  if (profileImageUrl) {
+    embed.setThumbnail(profileImageUrl);
   }
 
   return embed;
@@ -793,14 +795,19 @@ function shouldSendNotification(subscription, stream, notifyCategoryChanges = tr
 
   if (
     subscription.lastStreamId !== stream.id &&
-    subscription.lastEndedAt &&
     subscription.lastNotifiedCategory === category &&
-    Date.now() - Date.parse(subscription.lastEndedAt) < RESTART_SUPPRESS_MS
+    isWithinRestartSuppressionWindow(subscription.lastNotifiedAt)
   ) {
     return false;
   }
 
   return true;
+}
+
+function isWithinRestartSuppressionWindow(lastNotifiedAt) {
+  if (!lastNotifiedAt) return false;
+  const elapsed = Date.now() - Date.parse(lastNotifiedAt);
+  return Number.isFinite(elapsed) && elapsed >= 0 && elapsed < RESTART_SUPPRESS_MS;
 }
 
 function renderTemplate(template, stream, language = defaultLanguage) {
